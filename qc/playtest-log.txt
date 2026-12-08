@@ -1,0 +1,10 @@
+start: mode=title clock=0 score=0-0 ballOwner=null controlled=RIZKI stamina=82 shots=0/0 passes=0 motm=null
+after enter: mode=play clock=0 score=0-0 ballOwner=RIZKI controlled=RIZKI stamina=82 shots=0/0 passes=0 motm=null
+after move: mode=play clock=0 score=0-0 ballOwner=RIZKI controlled=RIZKI stamina=82 shots=0/0 passes=0 motm=null
+after pass: mode=play clock=0 score=0-0 ballOwner=AGUS controlled=AGUS stamina=80 shots=0/0 passes=1 motm=null
+after shoot: mode=play clock=1 score=1-0 ballOwner=LEO controlled=AGUS stamina=80 shots=2/0 passes=1 motm=null
+after click: mode=play clock=1 score=1-0 ballOwner=LEO controlled=AGUS stamina=80 shots=2/0 passes=1 motm=null
+paused: mode=paused clock=1 score=1-0 ballOwner=LEO controlled=AGUS stamina=80 shots=2/0 passes=1 motm=null
+resumed: mode=play clock=1 score=1-0 ballOwner=LEO controlled=AGUS stamina=80 shots=2/0 passes=1 motm=null
+fulltime: mode=fulltime clock=90 score=3-1 ballOwner=LEO controlled=RIZKI stamina=47 shots=15/2 passes=120 motm=RIZKI
+PLAYTEST PASS
