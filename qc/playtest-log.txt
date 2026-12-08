@@ -1,11 +1,11 @@
 start: screen=home mode=title clock=0 score=0-0 draft=- season=-
 league: screen=league mode=title clock=0 score=0-0 draft=- season=-
 formation: screen=formation mode=title clock=0 score=0-0 draft=- season=-
-draft-start: screen=draft mode=title clock=0 score=0-0 draft=0/11 3-5-2 BTH pending=null season=-
-draft-done: screen=overview mode=title clock=0 score=0-0 draft=11/11 3-5-2 HSJ pending=null season=-
-season-start: screen=season mode=title clock=0 score=0-0 draft=11/11 3-5-2 HSJ pending=null season=w0 BTH modal=null
-season-week1-simmed: screen=season mode=title clock=0 score=0-0 draft=11/11 3-5-2 HSJ pending=null season=w1 BTH modal=null
-match-start: screen=match mode=play clock=0 score=0-0 draft=11/11 3-5-2 HSJ pending=null season=w1 BTH modal=null
-fulltime: screen=match mode=fulltime clock=90 score=1-1 draft=11/11 3-5-2 HSJ pending=null season=w1 BTH modal=null
-back-to-season: screen=season mode=title clock=90 score=1-1 draft=11/11 3-5-2 HSJ pending=null season=w2 BTH modal=null
+draft-start: screen=draft mode=title clock=0 score=0-0 draft=0/11 3-4-3 BTH pending=null season=-
+draft-done: screen=overview mode=title clock=0 score=0-0 draft=11/11 3-4-3 BTH pending=null season=-
+season-start: screen=season mode=title clock=0 score=0-0 draft=11/11 3-4-3 BTH pending=null season=w0 BTH modal=null
+season-week1-simmed: screen=season mode=title clock=0 score=0-0 draft=11/11 3-4-3 BTH pending=null season=w1 BTH modal=null
+match-start: screen=match mode=play clock=0 score=0-0 draft=11/11 3-4-3 BTH pending=null season=w1 BTH modal=null
+fulltime: screen=match mode=fulltime clock=90 score=4-0 draft=11/11 3-4-3 BTH pending=null season=w1 BTH modal=null
+back-to-season: screen=season mode=title clock=90 score=4-0 draft=11/11 3-4-3 BTH pending=null season=w2 BTH modal=null
 PLAYTEST PASS
