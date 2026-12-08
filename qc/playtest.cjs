@@ -62,51 +62,78 @@ function serve() {
     await page.goto(`http://localhost:${PORT}/index.html`);
     await page.waitForTimeout(500);
     const state = () => page.evaluate(() => JSON.parse(window.render_game_to_text()));
+    const hits = () => page.evaluate(() => window.__getHits());
+    const clickHit = async (prefix) => {
+      const list = await hits();
+      const h = list.find((x) => x.id.startsWith(prefix));
+      if (!h) return null;
+      await page.mouse.click(h.x + h.w / 2, h.y + h.h / 2);
+      await page.waitForTimeout(300);
+      return h.id;
+    };
     const log = [];
     const snap = async (label) => {
       const s = await state();
-      log.push(`${label}: mode=${s.mode} clock=${s.clock} score=${s.score.home}-${s.score.away} ballOwner=${s.ball.owner} controlled=${s.controlled.name} stamina=${s.controlled.stamina} shots=${s.stats.home.shots}/${s.stats.away.shots} passes=${s.stats.home.passes} motm=${s.motm}`);
+      log.push(`${label}: screen=${s.screen} mode=${s.mode} clock=${s.clock} score=${s.score.home}-${s.score.away} draft=${s.draft ? `${s.draft.filled}/11 ${s.draft.formation} ${s.draft.drawnClub} pending=${s.draft.pending}` : '-'} season=${s.season ? `w${s.season.week} ${s.season.userClub} modal=${s.season.modal}` : '-'}`);
     };
     await snap('start');
-    // Start the match.
-    await page.keyboard.press('Enter');
-    await page.waitForTimeout(400);
-    await snap('after enter');
-    // Move right toward the opponent goal for 1s.
+    // Home -> league.
+    console.log('click home:start ->', await clickHit('home:start'));
+    await snap('league');
+    // League -> formation (first league card).
+    const leagues = await hits();
+    const lg = leagues.find((x) => x.id.startsWith('league:'));
+    if (lg) { await page.mouse.click(lg.x + lg.w / 2, lg.y + lg.h / 2); await page.waitForTimeout(300); }
+    await snap('formation');
+    // Formation -> draft (first PILIH button).
+    console.log('click formation ->', await clickHit('formation:'));
+    await snap('draft-start');
+    // Draft loop: click the first available card; if a slot choice is
+    // pending, click the first matching empty slot. Max 40 rounds.
+    for (let i = 0; i < 40; i++) {
+      const s = await state();
+      if (!s.draft || s.draft.filled >= 11) break;
+      if (s.draft.pending) {
+        // Click a slot that actually matches the pending player's positions.
+        const idx = s.draft.pendingSlots && s.draft.pendingSlots[0];
+        const id = idx !== undefined ? await clickHit(`draft:slot:${idx}`) : null;
+        if (!id) { log.push(`draft slot click FAILED at filled=${s.draft.filled}`); break; }
+      } else {
+        const id = await clickHit('draft:card:');
+        if (!id) {
+          // No available card fits: REROLL.
+          const r = await clickHit('draft:reroll');
+          if (!r) { log.push(`draft card click FAILED at filled=${s.draft.filled}`); break; }
+        }
+      }
+    }
+    await snap('draft-done');
+    // Overview -> season.
+    console.log('click overview:play ->', await clickHit('overview:play'));
+    await snap('season-start');
+    // Season: simulate one week, then play one match to full time.
+    console.log('click season:sim ->', await clickHit('season:sim'));
+    await snap('season-week1-simmed');
+    console.log('click season:play ->', await clickHit('season:play'));
+    await snap('match-start');
+    // Move + pass + shoot a little, then fast-forward to full time.
     await page.keyboard.down('d');
-    await page.waitForTimeout(1000);
-    await page.keyboard.up('d');
-    await snap('after move');
-    // Pass with X.
-    await page.keyboard.press('x');
-    await page.waitForTimeout(400);
-    await snap('after pass');
-    // Regain and shoot: hold SPACE 600ms then release.
-    await page.keyboard.down(' ');
-    await page.waitForTimeout(600);
-    await page.keyboard.up(' ');
     await page.waitForTimeout(800);
-    await snap('after shoot');
-    // Click the pitch to pass toward a point.
-    await page.mouse.click(700, 300);
-    await page.waitForTimeout(400);
-    await snap('after click');
-    // Pause and resume.
-    await page.keyboard.press('p');
+    await page.keyboard.up('d');
+    await page.keyboard.press('x');
     await page.waitForTimeout(300);
-    await snap('paused');
-    await page.keyboard.press('p');
-    await page.waitForTimeout(300);
-    await snap('resumed');
-    // Fast-forward the whole match to full time.
     await page.evaluate(() => window.advanceTime(160000));
     await page.waitForTimeout(300);
     await snap('fulltime');
     await page.screenshot({ path: path.join(OUT, 'playtest-fulltime.png') });
-    console.log(log.join('\n'));
+    // Full-time overlay click -> back to season, week applied.
+    await page.mouse.click(640, 360);
+    await page.waitForTimeout(400);
+    await snap('back-to-season');
     const final = await state();
-    const pass = final.mode === 'fulltime' && final.clock === 90 && final.motm !== null;
-    console.log('PLAYTEST', pass ? 'PASS' : 'FAIL', JSON.stringify({ mode: final.mode, clock: final.clock, score: final.score, motm: final.motm }));
+    const pass = final.screen === 'season' && final.season && final.season.week === 2;
+    console.log(log.join('\n'));
+    console.log('PLAYTEST', pass ? 'PASS' : 'FAIL', JSON.stringify({ screen: final.screen, week: final.season && final.season.week }));
     fs.writeFileSync(path.join(OUT, 'playtest-log.txt'), log.join('\n') + '\n' + `PLAYTEST ${pass ? 'PASS' : 'FAIL'}\n`);
   }
 

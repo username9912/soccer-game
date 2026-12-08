@@ -4,6 +4,8 @@
 import { FIELD, CHANTS } from './config.js';
 import { freshState, teamPlayers, computeMotm, logEvent } from './state.js';
 import { mulberry32 } from './random.js';
+import { newDraft, drawClub, pickCard, pickSlot, availableCards, teamOVR } from './draft.js';
+import { newSeason, simWeek } from './season.js';
 
 function jitterPlayers(state, rng, amount) {
   for (const p of state.players) {
@@ -43,9 +45,73 @@ export function buildShotState(shot, seed) {
   const state = freshState(seed);
   state.shot = shot;
   state.mode = 'shot';
+  state.screen = 'match'; // legacy match shots; draft/season override below
   state.weatherIdx = 0;
   state.chantIdx = 0;
   state.chant = CHANTS[0];
+
+  if (shot === 'draft') {
+    // Mid-draft, 6/11 filled, formation 4-3-3, drawn club ELP — shows filled
+    // mini-cards + empty dashed slots + available cards + PENUH badges.
+    state.screen = 'draft';
+    state.leagueKey = 'LSJ';
+    const dr = mulberry32(seed * 13 + 5);
+    const draft = newDraft('LSJ', '4-3-3', dr);
+    let club = drawClub(draft);
+    for (let round = 0; round < 6; round++) {
+      const cards = availableCards(draft, club);
+      if (!cards.length) break;
+      const res = pickCard(draft, club, cards[0]);
+      if (res.needsSlot) pickSlot(draft, res.slots[0].idx);
+      club = drawClub(draft);
+    }
+    state.draft = draft;
+    state.drawnClub = club;
+    return state;
+  }
+
+  if (shot === 'season') {
+    // Week 6 of 10, table populated, user club highlighted, fixtures listed.
+    // Draft is completed deterministically so the XI names are real.
+    state.screen = 'season';
+    state.leagueKey = 'LSJ';
+    const dr = mulberry32(seed * 29 + 3);
+    const draft = newDraft('LSJ', '4-3-3', dr);
+    let club = drawClub(draft);
+    // Run until the XI is complete (a round with no fitting card redraws).
+    for (let tries = 0; tries < 40 && draft.slots.some((s) => !s.player); tries++) {
+      const cards = availableCards(draft, club);
+      if (!cards.length) { club = drawClub(draft); continue; }
+      const res = pickCard(draft, club, cards[0]);
+      if (res.needsSlot) pickSlot(draft, res.slots[0].idx);
+      club = drawClub(draft);
+    }
+    state.draft = draft;
+    // User club = most-drafted club (same rule as main.js toOverview).
+    const counts = {};
+    for (const s of draft.slots) {
+      const p = s.player;
+      if (!p) continue;
+      counts[p.clubKey] = counts[p.clubKey] || { n: 0, rating: 0 };
+      counts[p.clubKey].n += 1;
+      counts[p.clubKey].rating += p.rating;
+    }
+    let best = null;
+    for (const [key, c] of Object.entries(counts)) {
+      if (!best || c.n > best.n || (c.n === best.n && c.rating > best.rating)) best = { key, ...c };
+    }
+    state.userClubKey = best ? best.key : 'HSJ';
+    const xi = draft.slots.filter((s) => s.player).map((s) => s.player);
+    const season = newSeason(state.userClubKey, mulberry32(seed * 43 + 7), {
+      ovr: teamOVR(draft),
+      players: xi.map((p) => ({ name: p.name, pos: p.pos })),
+    });
+    for (let w = 0; w < 6; w++) simWeek(season);
+    state.season = season;
+    state.seasonSpeed = 0;
+    state.seasonModal = null;
+    return state;
+  }
 
   if (shot === 'cover') {
     // 89th minute, 2-1, RIZKI volleys the winner: ball in the air, keeper diving.

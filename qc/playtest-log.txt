@@ -1,10 +1,11 @@
-start: mode=title clock=0 score=0-0 ballOwner=null controlled=RIZKI stamina=82 shots=0/0 passes=0 motm=null
-after enter: mode=play clock=0 score=0-0 ballOwner=RIZKI controlled=RIZKI stamina=82 shots=0/0 passes=0 motm=null
-after move: mode=play clock=0 score=0-0 ballOwner=RIZKI controlled=RIZKI stamina=82 shots=0/0 passes=0 motm=null
-after pass: mode=play clock=1 score=1-0 ballOwner=null controlled=RIZKI stamina=82 shots=1/0 passes=1 motm=null
-after shoot: mode=play clock=1 score=1-0 ballOwner=SARI controlled=SARI stamina=79 shots=1/0 passes=1 motm=null
-after click: mode=play clock=1 score=1-0 ballOwner=LEO controlled=SARI stamina=77 shots=1/0 passes=2 motm=null
-paused: mode=paused clock=1 score=1-0 ballOwner=LEO controlled=SARI stamina=77 shots=1/0 passes=2 motm=null
-resumed: mode=play clock=2 score=1-0 ballOwner=LEO controlled=SARI stamina=75 shots=1/0 passes=2 motm=null
-fulltime: mode=fulltime clock=90 score=2-1 ballOwner=RIZKI controlled=RIZKI stamina=49 shots=21/10 passes=128 motm=RIZKI
+start: screen=home mode=title clock=0 score=0-0 draft=- season=-
+league: screen=league mode=title clock=0 score=0-0 draft=- season=-
+formation: screen=formation mode=title clock=0 score=0-0 draft=- season=-
+draft-start: screen=draft mode=title clock=0 score=0-0 draft=0/11 3-5-2 BTH pending=null season=-
+draft-done: screen=overview mode=title clock=0 score=0-0 draft=11/11 3-5-2 HSJ pending=null season=-
+season-start: screen=season mode=title clock=0 score=0-0 draft=11/11 3-5-2 HSJ pending=null season=w0 BTH modal=null
+season-week1-simmed: screen=season mode=title clock=0 score=0-0 draft=11/11 3-5-2 HSJ pending=null season=w1 BTH modal=null
+match-start: screen=match mode=play clock=0 score=0-0 draft=11/11 3-5-2 HSJ pending=null season=w1 BTH modal=null
+fulltime: screen=match mode=fulltime clock=90 score=1-1 draft=11/11 3-5-2 HSJ pending=null season=w1 BTH modal=null
+back-to-season: screen=season mode=title clock=90 score=1-1 draft=11/11 3-5-2 HSJ pending=null season=w2 BTH modal=null
 PLAYTEST PASS

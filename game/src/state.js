@@ -45,7 +45,7 @@ export function freshState(seed) {
     rngState,
     clockMin: 0,
     half: 1,
-    week: 2, // season week, 2 of 38 (SPEC_V2_GAFFERXI.md)
+    week: 7, // season week, 7 of 10 (V3 staged backdrop; live seasons use state.season)
     score: { home: 0, away: 0 },
     weatherIdx: 0,
     weather: WEATHERS[0],
@@ -89,6 +89,20 @@ export function freshState(seed) {
     hitstop: 0,
     flash: 0,
     winner: null,
+    // V3 — gafferxi loop screens (SPEC_V3_GAFFERXI.md §4).
+    screen: 'home', // home | league | formation | draft | overview | season | match
+    leagueKey: 'LSJ',
+    formationOffer: null, // 5 random formation names for the picker
+    draft: null, // draft.js state
+    drawnClub: null, // club object currently drawn in the draft
+    season: null, // season.js state
+    seasonSpeed: 0, // 0 paused, 1/2/4 auto-advance
+    seasonModal: null, // null | 'mid' | 'end'
+    seasonTimer: 0, // ms accumulated toward the next auto week
+    seasonMatch: null, // { week, opponentKey, homeIsUser } while playing a season match
+    userClubKey: null, // club the drafted XI manages
+    toast: null, // { text, until }
+    _hits: [], // click regions registered by the current screen's draw
   };
   for (const teamKey of ['home', 'away']) {
     for (let i = 0; i < 5; i++) {
@@ -100,6 +114,35 @@ export function freshState(seed) {
 
 export function teamPlayers(state, teamKey) {
   return state.players.filter((p) => p.team === teamKey);
+}
+
+// V3 — rebuild the 5v5 pitch from two 5-player lists (drafted XI best-5 vs
+// opponent club best-5). Draft players carry pos (array) + rating; map them
+// to engine roles and derive pace/stamina deterministically from the rating
+// and shirt number so the same XI always plays the same way.
+export function applyMatchSquads(state, homeFive, awayFive) {
+  const toSquad = (p) => {
+    const pos = p.pos[0];
+    const role = pos === 'GK' ? 'GK'
+      : ['LB', 'CB', 'RB'].includes(pos) ? 'DF'
+      : ['CDM', 'CM', 'CAM'].includes(pos) ? 'MF' : 'FW';
+    return {
+      name: p.name,
+      num: p.num,
+      role,
+      pace: Math.max(60, Math.min(96, p.rating - 8 + (p.num % 5))),
+      skill: p.rating,
+      stamina: Math.max(60, Math.min(95, p.rating - 4 + (p.num % 3))),
+    };
+  };
+  state.players = [];
+  for (const teamKey of ['home', 'away']) {
+    const five = teamKey === 'home' ? homeFive : awayFive;
+    for (let i = 0; i < 5; i++) {
+      state.players.push(makePlayer(teamKey, toSquad(five[i]), i, FIELD));
+    }
+  }
+  state.controlledIdx = 3;
 }
 
 export function keeperOf(state, teamKey) {

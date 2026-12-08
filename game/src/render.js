@@ -5,6 +5,8 @@
 import { W, H, PITCH, FIELD, GOAL_MOUTH, GOAL_DEPTH, BALL_R, PALETTE, TEAMS, CONTROLS, LEAGUE_TABLE, TOP_SCORERS, FONTS } from './config.js';
 import { clockText, halfText, teamPlayers, controlledPlayer } from './state.js';
 import { mulberry32 } from './random.js';
+import { drawScreen } from './screens.js';
+import { sortedTable, topScorers } from './season.js';
 
 const LEFT = { x: 8, y: 64, w: 188, h: 496 };
 const RIGHT = { x: 1084, y: 64, w: 188, h: 496 };
@@ -372,6 +374,9 @@ function drawLeftPanel(ctx, state) {
   ctx.font = R(11);
   ctx.fillText(`${TEAMS.home.tactic}  /  ${TEAMS.away.tactic}`, x + 10, y + 186);
   // Season week: big condensed number + progress bar.
+  // V3: a season match shows the live week (n/10); legacy shows week 7/10.
+  const weekLabel = state.season ? `${state.season.week + 1}/10` : `${state.week}/10`;
+  const weekFrac = state.season ? (state.season.week + 1) / 10 : state.week / 10;
   ctx.fillStyle = PALETTE.muted;
   ctx.font = B(12);
   ctx.letterSpacing = '1px';
@@ -379,8 +384,8 @@ function drawLeftPanel(ctx, state) {
   ctx.letterSpacing = '0px';
   ctx.fillStyle = PALETTE.inkOnDark;
   ctx.font = D(28);
-  ctx.fillText(`${state.week}/38`, x + 10, y + 232);
-  bar(ctx, x + 10, y + 240, w - 20, 8, state.week / 38, PALETTE.orange);
+  ctx.fillText(weekLabel, x + 10, y + 232);
+  bar(ctx, x + 10, y + 240, w - 20, 8, weekFrac, PALETTE.orange);
   // Player collection cards: 5 rows, position badge + name + rating + stamina.
   let ry = y + 262;
   for (const p of teamPlayers(state, 'home')) {
@@ -420,10 +425,16 @@ function drawLeftPanel(ctx, state) {
 function drawRightPanel(ctx, state) {
   const { x, y, w } = RIGHT;
   panel(ctx, x, y, w, 496, 'KLASEMEN');
+  // V3: during a season the right panel shows the LIVE season table and
+  // scorers; otherwise the legacy static week-2 table.
+  const table = state.season
+    ? sortedTable(state.season).map((r, i) => ({ pos: i + 1, short: r.key, w: r.w, d: r.d, l: r.l, pts: r.pts }))
+    : LEAGUE_TABLE;
+  const scorers = state.season ? topScorers(state.season, 3) : TOP_SCORERS.slice(0, 3);
   // League table: 6 rows, PTS in bold orange.
   let ry = y + 44;
   ctx.font = B(12);
-  for (const row of LEAGUE_TABLE) {
+  for (const row of table) {
     ctx.fillStyle = PALETTE.muted;
     ctx.textAlign = 'left';
     ctx.fillText(String(row.pos), x + 10, ry);
@@ -447,7 +458,7 @@ function drawRightPanel(ctx, state) {
   ctx.font = B(13);
   ctx.fillText('TOP SKOR', x + 10, ry);
   ry += 18;
-  for (const s of TOP_SCORERS.slice(0, 3)) {
+  for (const s of scorers) {
     ctx.fillStyle = PALETTE.inkOnDark;
     ctx.font = D(13);
     ctx.fillText(s.name, x + 10, ry);
@@ -572,7 +583,7 @@ function drawBottomBar(ctx, state) {
   // Content-count strip: ink labels, orange numbers.
   const tokens = [
     ['5v5', ''], ['10', 'PLAYERS'], ['24', 'LIVE STATS'], ['4', 'WEATHER'],
-    ['3', 'FORMATIONS'], ['8', 'CHANTS'], ['2', 'HALVES'], ['90', 'MINUTES'],
+    ['6', 'FORMATIONS'], ['8', 'CHANTS'], ['2', 'HALVES'], ['90', 'MINUTES'],
   ];
   ctx.font = D(15);
   let totalW = 0;
@@ -646,7 +657,7 @@ function drawTitleOverlay(ctx, state) {
   ctx.fillText('HARIMAU SENJA  vs  ELANG PANTAI', PITCH.x + PITCH.w / 2, PITCH.y + 190);
   ctx.fillStyle = PALETTE.orange;
   ctx.font = B(15);
-  ctx.fillText(`PEKAN ${state.week}/38  -  6 TIM  -  38 LAGA`, PITCH.x + PITCH.w / 2, PITCH.y + 222);
+  ctx.fillText(`PEKAN ${state.week}/10  -  6 TIM  -  10 PEKAN`, PITCH.x + PITCH.w / 2, PITCH.y + 222);
   ctx.font = R(18);
   ctx.fillStyle = PALETTE.mutedOnPaper;
   ctx.fillText('5v5 derby  -  90 minutes in 150 seconds  -  full-time, MOTM and live stats', PITCH.x + PITCH.w / 2, PITCH.y + 252);
@@ -726,7 +737,11 @@ function drawFullTimeOverlay(ctx, state) {
   }
   ctx.fillStyle = PALETTE.gold;
   ctx.font = D(20);
-  ctx.fillText('PRESS ENTER TO PLAY AGAIN', PITCH.x + PITCH.w / 2, PITCH.y + 478);
+  // V3: a season match continues to the table instead of replaying.
+  ctx.fillText(
+    state.seasonMatch ? 'KLIK / ENTER: LANJUT KE KLASEMEN' : 'PRESS ENTER TO PLAY AGAIN',
+    PITCH.x + PITCH.w / 2, PITCH.y + 478,
+  );
   ctx.textAlign = 'left';
 }
 
@@ -743,6 +758,11 @@ function drawPausedOverlay(ctx) {
 }
 
 export function render(ctx, state) {
+  // V3 menu screens (home/league/formation/draft/overview/season) are drawn
+  // by screens.js; the match frame below is only for screen 'match'.
+  if (state.screen !== 'match' && (state.mode === 'title' || state.mode === 'shot')) {
+    if (drawScreen(ctx, state)) return;
+  }
   ctx.save();
   if (state.shake > 0) {
     const s = state.shake * state.shake * 9;

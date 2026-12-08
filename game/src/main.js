@@ -1,13 +1,19 @@
 // Game loop and wiring: input actions, controlled-player movement, shooting
 // power, kickoff countdown, possession tracking, full-time, test hooks.
-import { W, H, FIELD } from './config.js';
-import { freshState, teamPlayers, controlledPlayer, computeMotm, logEvent } from './state.js';
+// V3: gafferxi loop — home -> league -> formation -> draft XI -> overview ->
+// season (10 weeks) -> season match (5v5 from the XI) -> table.
+import { W, H, FIELD, TEAMS, CLUBS, FORMATION_NAMES, SEASON_SPEED_MS } from './config.js';
+import { freshState, teamPlayers, controlledPlayer, computeMotm, logEvent, applyMatchSquads } from './state.js';
 import { render } from './render.js';
 import { createInput } from './input.js';
 import { createAudio } from './audio.js';
 import { buildShotState } from './shots.js';
 import { stepBall, claimBall, passBall, shootBall, kickoff, resolveGoal, stepClock } from './physics.js';
 import { stepAI, stepTackles } from './ai.js';
+import { mulberry32 } from './random.js';
+import { newDraft, drawClub, pickCard, pickSlot, reroll, isDraftDone, teamOVR, matchFive, clubByKey, clubOVR } from './draft.js';
+import { newSeason, simWeek } from './season.js';
+import { showToast } from './screens.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -21,15 +27,258 @@ const seed = Number(params.get('seed') || '1');
 let state = shotName ? buildShotState(shotName, seed) : freshState(seed);
 const audio = createAudio(state);
 
+// Original TEAMS (HSJ/ELP) — season matches mutate TEAMS.home/away to the
+// two clubs playing; restore after the match so shots stay correct.
+const ORIG_TEAMS = JSON.parse(JSON.stringify(TEAMS));
+
 let shootCharge = 0;
 let shootCharging = false;
 let kickoffCountdown = 0;
+
+// --- V3 flow -------------------------------------------------------------
+
+function goHome() {
+  restoreTeams();
+  state.draft = null;
+  state.drawnClub = null;
+  state.season = null;
+  state.seasonMatch = null;
+  state.seasonModal = null;
+  state.seasonSpeed = 0;
+  state.userClubKey = null;
+  state.screen = 'home';
+  state.mode = 'title';
+}
+
+function restoreTeams() {
+  TEAMS.home.name = ORIG_TEAMS.home.name;
+  TEAMS.home.short = ORIG_TEAMS.home.short;
+  TEAMS.home.kit = ORIG_TEAMS.home.kit;
+  TEAMS.home.trim = ORIG_TEAMS.home.trim;
+  TEAMS.home.formation = ORIG_TEAMS.home.formation;
+  TEAMS.home.tactic = ORIG_TEAMS.home.tactic;
+  TEAMS.away.name = ORIG_TEAMS.away.name;
+  TEAMS.away.short = ORIG_TEAMS.away.short;
+  TEAMS.away.kit = ORIG_TEAMS.away.kit;
+  TEAMS.away.trim = ORIG_TEAMS.away.trim;
+  TEAMS.away.formation = ORIG_TEAMS.away.formation;
+  TEAMS.away.tactic = ORIG_TEAMS.away.tactic;
+}
+
+function startDraftFlow() {
+  state.screen = 'league';
+}
+
+function pickFormation(name) {
+  const r = mulberry32(seed * 31 + name.length);
+  state.draft = newDraft(state.leagueKey, name, r);
+  state.drawnClub = drawClub(state.draft);
+  state.screen = 'draft';
+}
+
+function offerFormations() {
+  // 5 random formations per visit, like gafferxi.
+  const r = mulberry32(seed * 17 + Date.now() % 1000);
+  const names = [...FORMATION_NAMES];
+  for (let i = names.length - 1; i > 0; i--) {
+    const j = Math.floor(r() * (i + 1));
+    [names[i], names[j]] = [names[j], names[i]];
+  }
+  state.formationOffer = names.slice(0, 5);
+}
+
+function toOverview() {
+  // The XI manages the club it drew the most players from (tie: highest
+  // total rating). The season table keeps 6 clubs / 10 weeks (SPEC §4.4).
+  const counts = {};
+  for (const s of state.draft.slots) {
+    const p = s.player;
+    if (!p) continue;
+    counts[p.clubKey] = counts[p.clubKey] || { n: 0, rating: 0 };
+    counts[p.clubKey].n += 1;
+    counts[p.clubKey].rating += p.rating;
+  }
+  let best = null;
+  for (const [key, c] of Object.entries(counts)) {
+    if (!best || c.n > best.n || (c.n === best.n && c.rating > best.rating)) best = { key, ...c };
+  }
+  state.userClubKey = best ? best.key : 'HSJ';
+  state.screen = 'overview';
+}
+
+function startSeason() {
+  const xi = state.draft.slots.filter((s) => s.player).map((s) => s.player);
+  state.season = newSeason(state.userClubKey, mulberry32(seed * 43 + 7), {
+    ovr: teamOVR(state.draft),
+    players: xi.map((p) => ({ name: p.name, pos: p.pos })),
+  });
+  state.seasonSpeed = 0;
+  state.seasonModal = null;
+  state.screen = 'season';
+  state.mode = 'title';
+}
+
+function bestFiveOfClub(clubKey) {
+  const club = clubByKey(clubKey);
+  const byLine = (pred) => club.players
+    .filter((p) => pred(p.pos))
+    .sort((a, b) => b.rating - a.rating || a.num - b.num);
+  const gk = byLine((p) => p.includes('GK'));
+  const df = byLine((p) => p.includes('LB') || p.includes('CB') || p.includes('RB'));
+  const mf = byLine((p) => p.includes('CDM') || p.includes('CM') || p.includes('CAM'));
+  const fw = byLine((p) => p.includes('LW') || p.includes('RW') || p.includes('ST'));
+  return [gk[0], df[0], df[1], mf[0], fw[0]].filter(Boolean);
+}
+
+function startSeasonMatch() {
+  const season = state.season;
+  if (!season || season.over) return;
+  const week = season.week + 1;
+  const fix = season.fixtures[week - 1].find((m) => m.home === season.userClubKey || m.away === season.userClubKey);
+  if (!fix) return;
+  const homeIsUser = fix.home === season.userClubKey;
+  const oppKey = homeIsUser ? fix.away : fix.home;
+  const userClub = clubByKey(season.userClubKey);
+  const oppClub = clubByKey(oppKey);
+  // Fresh match state, but KEEP the V3 flow objects (draft/season/etc.).
+  const keep = {
+    screen: state.screen, leagueKey: state.leagueKey, formationOffer: state.formationOffer,
+    draft: state.draft, drawnClub: state.drawnClub, season: state.season,
+    seasonSpeed: state.seasonSpeed, seasonModal: state.seasonModal,
+    userClubKey: state.userClubKey, toast: state.toast,
+  };
+  const ns = freshState(seed);
+  for (const k of Object.keys(state)) delete state[k];
+  Object.assign(state, ns, keep);
+  state.screen = 'match';
+  state.mode = 'play';
+  state.seasonMatch = { week, opponentKey: oppKey, homeIsUser };
+  // Scoreboard identities: user club vs opponent club.
+  TEAMS.home.name = homeIsUser ? userClub.name : oppClub.name;
+  TEAMS.home.short = homeIsUser ? userClub.short : oppClub.short;
+  TEAMS.home.kit = homeIsUser ? userClub.kit : oppClub.kit;
+  TEAMS.home.trim = homeIsUser ? userClub.trim : oppClub.trim;
+  TEAMS.away.name = homeIsUser ? oppClub.name : userClub.name;
+  TEAMS.away.short = homeIsUser ? oppClub.short : userClub.short;
+  TEAMS.away.kit = homeIsUser ? oppClub.kit : userClub.kit;
+  TEAMS.away.trim = homeIsUser ? oppClub.trim : userClub.trim;
+  const homeFive = homeIsUser ? matchFive(state.draft) : bestFiveOfClub(oppKey);
+  const awayFive = homeIsUser ? bestFiveOfClub(oppKey) : matchFive(state.draft);
+  applyMatchSquads(state, homeFive, awayFive);
+  audio.unlock();
+  audio.whistle(false);
+  logEvent(state, `0' KICK OFF - ${TEAMS.home.short} vs ${TEAMS.away.short}`);
+  const first = teamPlayers(state, 'home')[3];
+  state.ball.owner = first;
+  first.hasBall = true;
+  state.ball.lastTouch = first;
+}
+
+function applySeasonResult() {
+  const sm = state.seasonMatch;
+  if (!sm) return;
+  const season = state.season;
+  const userGoals = state.score[sm.homeIsUser ? 'home' : 'away'];
+  const oppGoals = state.score[sm.homeIsUser ? 'away' : 'home'];
+  const scorerNames = (teamKey) => {
+    const names = [];
+    for (const p of teamPlayers(state, teamKey)) {
+      for (let i = 0; i < p.goals; i++) names.push(p.name);
+    }
+    return names;
+  };
+  const playedResult = {
+    for: userGoals,
+    against: oppGoals,
+    scorers: {
+      for: scorerNames(sm.homeIsUser ? 'home' : 'away'),
+      against: scorerNames(sm.homeIsUser ? 'away' : 'home'),
+    },
+  };
+  const res = simWeek(season, playedResult);
+  restoreTeams();
+  state.seasonMatch = null;
+  state.seasonSpeed = 0;
+  state.screen = 'season';
+  state.mode = 'title';
+  if (res && res.done) state.seasonModal = 'end';
+  else if (season.week === 5) state.seasonModal = 'mid';
+}
+
+function simSeasonWeek() {
+  const season = state.season;
+  if (!season || season.over) return;
+  const res = simWeek(season);
+  state.seasonSpeed = 0;
+  if (res && res.done) state.seasonModal = 'end';
+  else if (season.week === 5) state.seasonModal = 'mid';
+}
+
+function handleHit(id) {
+  if (id === 'top:exit') { goHome(); return; }
+  if (id === 'home:start' || id === 'home:mode:liga') {
+    offerFormations();
+    startDraftFlow();
+    return;
+  }
+  if (id.startsWith('home:mode:')) { showToast(state, 'MODE SEGERA, BELUM DIBUKA'); return; }
+  if (id === 'home:halloffame') { showToast(state, 'HALL OF FAME, SEGERA'); return; }
+  if (id.startsWith('league:')) {
+    state.leagueKey = id.slice('league:'.length);
+    offerFormations();
+    state.screen = 'formation';
+    return;
+  }
+  if (id.startsWith('formation:')) {
+    pickFormation(id.slice('formation:'.length));
+    return;
+  }
+  if (id.startsWith('draft:card:')) {
+    const [, , clubKey, name] = id.split(':');
+    const club = clubByKey(clubKey);
+    const player = club.players.find((p) => p.name === name);
+    if (!player) return;
+    const res = pickCard(state.draft, club, player);
+    if (res.assigned) {
+      if (isDraftDone(state.draft)) toOverview();
+      else state.drawnClub = drawClub(state.draft); // new team each round
+    } else if (res.needsSlot) showToast(state, `PILIH SLOT: ${res.positions.join(' ATAU ')}`);
+    else if (res.error) showToast(state, res.error === 'NOFIT' ? 'POSISI SUDAH PENUH' : 'SUDAH DIAMBIL');
+    return;
+  }
+  if (id.startsWith('draft:slot:')) {
+    const idx = Number(id.slice('draft:slot:'.length));
+    const res = pickSlot(state.draft, idx);
+    if (res.assigned) {
+      if (isDraftDone(state.draft)) toOverview();
+      else state.drawnClub = drawClub(state.draft); // new team each round
+    } else if (res.error) showToast(state, 'SLOT TIDAK COCOK');
+    return;
+  }
+  if (id === 'draft:reroll') {
+    const res = reroll(state.draft);
+    if (res && res.error) showToast(state, 'REROLL HABIS');
+    else if (res) state.drawnClub = res;
+    return;
+  }
+  if (id === 'overview:play') { startSeason(); return; }
+  if (id === 'season:play') { startSeasonMatch(); return; }
+  if (id === 'season:sim') { simSeasonWeek(); return; }
+  if (id.startsWith('season:speed:')) {
+    const sp = Number(id.slice('season:speed:'.length));
+    state.seasonSpeed = state.seasonSpeed === sp ? 0 : sp;
+    return;
+  }
+  if (id === 'season:modal-next') { state.seasonModal = null; return; }
+  if (id === 'season:again') { goHome(); return; }
+}
 
 function startMatch() {
   // Keep the same state object identity: input and audio close over it.
   const ns = freshState(seed);
   for (const k of Object.keys(state)) delete state[k];
   Object.assign(state, ns);
+  state.screen = 'match';
   state.mode = 'play';
   audio.unlock();
   audio.whistle(false);
@@ -51,6 +300,9 @@ function endMatch() {
 const actions = {
   onEnter() {
     audio.unlock();
+    if (state.mode === 'fulltime' && state.seasonMatch) { applySeasonResult(); return; }
+    if (state.mode === 'title' && state.screen === 'home') { offerFormations(); startDraftFlow(); return; }
+    if (state.mode === 'title' && state.seasonModal === 'end') { goHome(); return; }
     if (state.mode === 'title' || state.mode === 'fulltime') startMatch();
   },
   onPause() {
@@ -95,6 +347,19 @@ const actions = {
   },
   onClick(x, y) {
     audio.unlock();
+    if (state.mode === 'fulltime' && state.seasonMatch) { applySeasonResult(); return; }
+    if (state.screen !== 'match') {
+      // Menu screens: topmost hit region wins.
+      const hits = state._hits || [];
+      for (let i = hits.length - 1; i >= 0; i--) {
+        const h = hits[i];
+        if (x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) {
+          handleHit(h.id);
+          return;
+        }
+      }
+      return;
+    }
     if (state.mode !== 'play') return;
     const cp = controlledPlayer(state);
     if (state.ball.owner !== cp) return;
@@ -203,10 +468,22 @@ function update(dt) {
   if (stepClock(state, dt)) endMatch();
 }
 
+// Season auto-advance (1x/2x/4x) runs on the menu screens, not in update().
+function stepSeason(dt) {
+  if (state.screen !== 'season' || state.mode !== 'title') return;
+  if (!state.season || !state.seasonSpeed || state.seasonModal || state.season.over) return;
+  state.seasonTimer += dt * 1000;
+  if (state.seasonTimer >= SEASON_SPEED_MS[state.seasonSpeed]) {
+    state.seasonTimer = 0;
+    simSeasonWeek();
+  }
+}
+
 function renderGameToText() {
   const cp = controlledPlayer(state);
   return JSON.stringify({
     mode: state.mode,
+    screen: state.screen,
     clock: Math.floor(state.clockMin),
     half: state.clockMin < 45 ? 1 : 2,
     score: { home: state.score.home, away: state.score.away },
@@ -221,14 +498,33 @@ function renderGameToText() {
     motm: state.motm ? state.motm.name : null,
     weather: state.weather.name,
     muted: state.muted,
+    leagueKey: state.leagueKey,
+    draft: state.draft ? {
+      formation: state.draft.formation,
+      filled: state.draft.slots.filter((s) => s.player).length,
+      rerolls: state.draft.rerolls,
+      drawnClub: state.drawnClub ? state.drawnClub.key : null,
+      pending: state.draft.pending ? state.draft.pending.player.name : null,
+      pendingSlots: state.draft.pending
+        ? state.draft.slots.filter((s) => !s.player && state.draft.pending.player.pos.includes(s.pos)).map((s) => s.idx)
+        : null,
+    } : null,
+    season: state.season ? {
+      week: state.season.week,
+      over: state.season.over,
+      userClub: state.season.userClubKey,
+      modal: state.seasonModal,
+    } : null,
   });
 }
 
 window.render_game_to_text = renderGameToText;
+window.__getHits = () => (state._hits || []).map((h) => ({ ...h }));
 window.advanceTime = (ms) => {
   const steps = Math.max(1, Math.round(ms / (1000 / 60)));
   for (let i = 0; i < steps; i++) {
     update(1 / 60);
+    stepSeason(1 / 60);
     if (state.mode === 'fulltime') break;
   }
   render(ctx, state);
@@ -239,6 +535,7 @@ function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   update(dt);
+  stepSeason(dt);
   render(ctx, state);
   requestAnimationFrame(frame);
 }
