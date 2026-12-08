@@ -45,6 +45,7 @@ export function freshState(seed) {
     rngState,
     clockMin: 0,
     half: 1,
+    week: 2, // season week, 2 of 38 (SPEC_V2_GAFFERXI.md)
     score: { home: 0, away: 0 },
     weatherIdx: 0,
     weather: WEATHERS[0],
